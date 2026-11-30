@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import WidgetKit
 
 @MainActor
 final class PlannerController: UIViewController, WKNavigationDelegate, WKUIDelegate {
@@ -162,6 +163,13 @@ final class PlannerController: UIViewController, WKNavigationDelegate, WKUIDeleg
             case "readPreviousPlan": return try files.planText(previous: true) as Any? ?? NSNull()
             case "writePlan": try files.savePlan(try string("data", in: args)); return nil
             case "recoverPlan": try files.recoverPlan(); return nil
+            case "writeWidget":
+                let data = Data(try string("data", in: args).utf8)
+                guard data.count <= 64 * 1024, let url = PlannerWidgetSnapshot.fileURL() else { return nil }
+                guard (try? Data(contentsOf: url)) != data else { return nil }
+                try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                WidgetCenter.shared.reloadTimelines(ofKind: PlannerWidgetSnapshot.kind)
+                return nil
             case "listAttachments": return try files.listAttachmentKeys()
             case "readAttachment": return try Data(contentsOf: files.attachment(try string("id", in: args))).base64EncodedString()
             case "writeAttachment":

@@ -37,12 +37,22 @@ jobs:
           xcodebuild -project ios/Planner.xcodeproj -scheme Planner -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' -derivedDataPath ios/generated/device CODE_SIGNING_ALLOWED=NO -quiet build
           mkdir -p ios/generated/package/Payload
-          ditto ios/generated/device/Build/Products/Release-iphoneos/Planner.app ios/generated/package/Payload/Planner.app
-          test -f ios/generated/package/Payload/Planner.app/web/index.html
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ios/generated/package/Payload/Planner.app/Info.plist)" = 0.1.4
-          ditto -c -k --keepParent ios/generated/package/Payload ios/generated/Planner-0.1.4-ios-altstore.ipa
+          app=ios/generated/package/Payload/Planner.app
+          widget="$app/PlugIns/PlannerWidget.appex"
+          ditto ios/generated/device/Build/Products/Release-iphoneos/Planner.app "$app"
+          test -f "$app/web/index.html"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 0.1.5
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$widget/Info.plist")" = com.apple.widgetkit-extension
+          # AltStore reads the requested App Group from the executable before replacing its signature.
+          for bundle in "$widget" "$app"; do
+            codesign --force --sign - --generate-entitlement-der --entitlements ios/Shared/WidgetGroup.entitlements "$bundle"
+            codesign --display --entitlements - "$bundle" > ios/generated/embedded-entitlements.plist
+            test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' ios/generated/embedded-entitlements.plist)" = group.app.planner.personal.ios
+          done
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent ios/generated/package/Payload ios/generated/Planner-0.1.5-ios-altstore.ipa
           cd ios/generated
-          shasum -a 256 Planner-0.1.4-ios-altstore.ipa > SHA256SUMS.txt
+          shasum -a 256 Planner-0.1.5-ios-altstore.ipa > SHA256SUMS.txt
       - name: Check local data and settings on an iPhone simulator
         timeout-minutes: 15
         run: |
@@ -58,6 +68,8 @@ jobs:
             if [[ -d "$result" ]]; then xcrun xcresulttool get test-results summary --path "$result"; fi
             exit 1
           fi
+          group="$(xcrun simctl get_app_container "$SIMULATOR_ID" app.planner.personal.ios group.app.planner.personal.ios)"
+          jq -e 'any(.days[].tasks[]; .title | startswith("Check iPhone "))' "$group/planner-widget.json" >/dev/null
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -69,7 +81,7 @@ jobs:
         with:
           name: Planner-iPhone-AltStore
           path: |
-            ios/generated/Planner-0.1.4-ios-altstore.ipa
+            ios/generated/Planner-0.1.5-ios-altstore.ipa
             ios/generated/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14

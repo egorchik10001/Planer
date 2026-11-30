@@ -1,6 +1,7 @@
 import {LocalPlan, emptyLocalPlan, validState, LOCAL_USER, type State, type Wire} from '../../lib/local-plan';
 
 import {native,base64,fromBase64} from './device-bridge';
+import {refreshWidget} from './widget';
 
 function json(body: unknown, status=200) {
   return new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
@@ -18,6 +19,7 @@ export async function installLocalRequests() {
     await native('recoverPlan');
     recovered=true;
   }
+  await refreshWidget(state);
   const fileKeys=new Set(await native<string[]>('listAttachments'));
   let writes:Promise<unknown>=Promise.resolve();
   const originalFetch=window.fetch.bind(window);
@@ -58,7 +60,11 @@ export async function installLocalRequests() {
             await native('writeAttachment',{id:key.slice(LOCAL_USER.length+1),data:base64(bytes)});
             fileKeys.add(key);
           }
-          if(next.plan){await native('writePlan',{data:JSON.stringify(next.plan)});state=next.plan;}
+          if(next.plan){
+            await native('writePlan',{data:JSON.stringify(next.plan)});
+            state=next.plan;
+            await refreshWidget(state);
+          }
         }catch{return json({error:'Не удалось сохранить изменения на iPhone. Проверь место в хранилище.'},507);}
       }
       return json(body,status);

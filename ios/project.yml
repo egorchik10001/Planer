@@ -6,14 +6,15 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    CURRENT_PROJECT_VERSION: 5
-    MARKETING_VERSION: "0.1.4"
+    CURRENT_PROJECT_VERSION: 6
+    MARKETING_VERSION: "0.1.5"
 targets:
   Planner:
     type: application
     platform: iOS
     sources:
       - path: App
+      - path: Shared/PlannerWidgetSnapshot.swift
       - path: generated/web
         type: folder
         buildPhase: resources
@@ -23,6 +24,9 @@ targets:
         buildPhase: resources
       - path: generated/Assets.xcassets
         buildPhase: resources
+    dependencies:
+      - target: PlannerWidget
+        embed: true
     info:
       path: generated/Planner-Info.plist
       properties:
@@ -51,6 +55,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Planner
+        CODE_SIGN_ENTITLEMENTS: Shared/WidgetGroup.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: app.planner.personal.ios
         TARGETED_DEVICE_FAMILY: "1,2"
         DEVELOPMENT_LANGUAGE: ru
@@ -59,6 +64,28 @@ targets:
         LIBRARY_SEARCH_PATHS: $(inherited) "$(PROJECT_DIR)/generated/lib/$(PLATFORM_NAME)"
         OTHER_LDFLAGS: $(inherited) -lPlannerVoice -lc++ -framework Accelerate -framework Metal -framework MetalKit
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  PlannerWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+      - path: Shared/PlannerWidgetSnapshot.swift
+    info:
+      path: generated/PlannerWidget-Info.plist
+      properties:
+        CFBundleDisplayName: Планер
+        CFBundleDevelopmentRegion: ru
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.planner.personal.ios.widget
+        CODE_SIGN_ENTITLEMENTS: Shared/WidgetGroup.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
   PlannerUITests:
     type: bundle.ui-testing
     platform: iOS
