@@ -119,7 +119,7 @@ export default function Planner({owner,email,spaceId,spaces,currentUserId,localM
   outgoing.replaceChildren(oldPage);
 
   const offset=direction*12;
-  const timing:KeyframeAnimationOptions={duration:290,easing:'cubic-bezier(.32,.72,0,1)',fill:'both'};
+  const timing:KeyframeAnimationOptions={duration:290,easing:'cubic-bezier(.25,.46,.45,.94)',fill:'both'};
   const leave=oldPage.animate([{transform,opacity},{transform:`translateX(${-offset}%)`,opacity:0}],timing);
   const enter=page.animate([{transform:`translateX(${offset}%)`,opacity:0},{transform:'translateX(0)',opacity:1}],timing);
   const stop=()=>{
