@@ -76,10 +76,11 @@ export default function Planner({owner,email,spaceId,spaces,currentUserId,localM
  },[localMode,view,selectedDate,projectId,board,search,focusId,searchIds]);
  useEffect(()=>{if(!userNavigated.current&&entities.some(e=>e.kind==='settings'))setSelectedDate(dateKey(new Date(),prefs.timezone));},[prefs.timezone,today,entities.some(e=>e.kind==='settings')]);
  const calendarPage=useRef<HTMLDivElement>(null);
- const dateSlide=useRef<{animation:Animation;page:HTMLDivElement;pendingDate?:string}|null>(null);
+ const outgoingCalendar=useRef<HTMLDivElement>(null);
+ const stopDateSlide=useRef<(()=>void)|null>(null);
+ useEffect(()=>()=>stopDateSlide.current?.(),[]);
  function chooseDate(date:string){
-  dateSlide.current?.animation.cancel();
-  dateSlide.current=null;
+  stopDateSlide.current?.();
   userNavigated.current=true;
   setSelectedDate(date);
  }
@@ -98,39 +99,37 @@ export default function Planner({owner,email,spaceId,spaces,currentUserId,localM
  function toggleStar(t:Task){if(!t.starred&&starred.length>=3){notify('Выбери до трёх главных дел на день');return;}savePatch(t,{starred:!t.starred});}
  function quickAdd(e:React.FormEvent){e.preventDefault();if(!quick.trim())return;try{const t=makeTask(quick,{date:view==='inbox'?null:selectedDate,projectId:view==='projects'?projectId:null});taskSchema.parse(t);mutate('task',t.id,t as any);setQuick('');notify('Дело добавлено',()=>savePatch(t,{deletedAt:new Date().toISOString()}));}catch(e){notify(e instanceof Error?e.message:'Не удалось добавить дело');}}
  function loadDemo(){try{for(const t of demoTasks(today))mutate('task',t.id,t as any);notify('Пример добавлен — эти дела можно менять и удалять');}catch{notify('Не удалось сохранить пример. Проверьте свободное место в браузере.');}}
- function changeView(v:View){if(v==='today')chooseDate(today);setView(v);setSearch('');setSearchIds(null);setShowDone(false);}
+ function changeView(v:View){stopDateSlide.current?.();if(v==='today')chooseDate(today);setView(v);setSearch('');setSearchIds(null);setShowDone(false);}
  const calendarView=view==='today'||view==='week'||view==='month';
  const swipe=useRef<{id:number;x:number;y:number;at:number}|null>(null);
  function step(direction:-1|1, slide=false){
+  const date=view==='month'?monthOffset(selectedDate,direction):addDays(selectedDate,direction*(view==='week'?7:1));
   const page=calendarPage.current;
-  const current=dateSlide.current?.page===page?dateSlide.current:null;
-  const from=current?.pendingDate??selectedDate;
-  const date=view==='month'?monthOffset(from,direction):addDays(from,direction*(view==='week'?7:1));
-  if(!slide||!page||window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+  const outgoing=outgoingCalendar.current;
+  if(!slide||!page||!outgoing||window.matchMedia('(prefers-reduced-motion: reduce)').matches){
    chooseDate(date);
    return;
   }
 
-  const style=getComputedStyle(page);
-  const start={transform:style.transform,opacity:style.opacity};
-  dateSlide.current?.animation.cancel();
-  const distance=direction*14;
-  const easing=getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim();
-  const exit=page.animate([start,{transform:`translateX(${-distance}px)`,opacity:.58}],{duration:75,easing,fill:'forwards'});
-  const pending={animation:exit,page,pendingDate:date};
-  dateSlide.current=pending;
-  exit.onfinish=()=>{
-   if(dateSlide.current!==pending)return;
-   if(calendarPage.current!==page){
-    exit.cancel();
-    dateSlide.current=null;
-    return;
-   }
-   flushSync(()=>chooseDate(date));
-   const enter=page.animate([{transform:`translateX(${distance}px)`,opacity:.58},{transform:'translateX(0)',opacity:1}],{duration:145,easing});
-   dateSlide.current={animation:enter,page};
-   enter.onfinish=()=>{if(dateSlide.current?.animation===enter)dateSlide.current=null;};
+  // Keep the old view visible while the new date takes over the interactive page.
+  const oldPage=page.cloneNode(true) as HTMLDivElement;
+  oldPage.querySelectorAll('[id]').forEach(node=>node.removeAttribute('id'));
+  const {transform,opacity}=getComputedStyle(page);
+  flushSync(()=>chooseDate(date));
+  outgoing.replaceChildren(oldPage);
+
+  const offset=direction*12;
+  const timing:KeyframeAnimationOptions={duration:290,easing:'cubic-bezier(.32,.72,0,1)',fill:'both'};
+  const leave=oldPage.animate([{transform,opacity},{transform:`translateX(${-offset}%)`,opacity:0}],timing);
+  const enter=page.animate([{transform:`translateX(${offset}%)`,opacity:0},{transform:'translateX(0)',opacity:1}],timing);
+  const stop=()=>{
+   leave.cancel();
+   enter.cancel();
+   oldPage.remove();
+   stopDateSlide.current=null;
   };
+  stopDateSlide.current=stop;
+  enter.onfinish=stop;
  }
  function startSwipe(e:React.TouchEvent){
   swipe.current=null;
@@ -178,7 +177,8 @@ export default function Planner({owner,email,spaceId,spaces,currentUserId,localM
  {planner.conflictList.map(c=><div className="conflict-note" role="alert" key={c.opId}><p><strong>Это дело изменили на другом устройстве.</strong> Выберите, какой вариант оставить: {taskById(c.id)?.title||'Запись'}.</p><button className="button secondary" onClick={()=>planner.resolve(c.opId,false)}>Оставить с сервера</button><button className="button primary" onClick={()=>planner.resolve(c.opId,true)}>Оставить мои правки</button></div>)}
  {planner.rejected.map(r=><div className="conflict-note" role="alert" key={r.opId}><p><strong>Не удалось сохранить: {taskById(r.id)?.title||'дело'}.</strong> {r.error}</p><button className="button secondary" onClick={()=>{const t=taskById(r.id);if(t)openTask(t);}}>Исправить</button><button className="text-action" onClick={()=>planner.retry(r.opId)}>Повторить</button><button className="text-action" onClick={()=>planner.discard(r.opId)}>Отменить правку</button></div>)}
  {!planner.ready?<div className="loading-state"><LoaderCircle className="spin"/> Загружаю твой план…</div>:<>
- {calendarView&&<div ref={calendarPage} key={view}>
+ {calendarView&&<div className="calendar-pages" key={view}>
+ <div ref={calendarPage}>
  {view==='today'&&<div className="day-layout"><div className="date-block"><span>{formatDay(selectedDate,{weekday:'short',day:undefined,month:undefined}).toUpperCase()}</span><strong>{Number(selectedDate.slice(8))}</strong><b>{new Intl.DateTimeFormat('ru-RU',{month:'long',timeZone:'UTC'}).format(new Date(selectedDate+'T12:00:00Z')).toUpperCase()}</b><span className="mobile-date">{selectedDate.slice(8)}.{selectedDate.slice(5,7)}</span></div><section className="day-tasks"><div className="view-heading"><h1>{selectedDate===today?'Сегодня':formatDay(selectedDate)}</h1><span>{formatTaskCount(dayTasks.length)}</span><small>По времени</small>{starred.length>0&&<button className="text-action focus-link" onClick={()=>{setFocusId(starred[0].id);setView('focus');}}><Focus size={16}/> Главное · {starred.length}</button>}</div>
  {overdue.length>0&&selectedDate===today&&<details className="overdue-group"><summary>Раньше запланировано · {overdue.length}</summary>{overdue.map(t=><div className="overdue-row" key={t.id}><button onClick={()=>openTask(t)}>{t.title}</button><span>{formatDay(t.date!,{month:'short'})}</span><button className="text-action" onClick={()=>move(t,{date:today},'Дело перенесено на сегодня')}>На сегодня</button></div>)}</details>}
  {(overlap.length>0||minutes>prefs.dayMinutes)&&<div className="workload-note"><Clock size={17}/><span>{overlap.length>0?`Есть пересечения: ${overlap[0][0].title} и ${overlap[0][1].title}`:`На день запланировано ${Math.round(minutes/60*10)/10} ч — больше заданной нагрузки.`}</span></div>}
@@ -186,6 +186,8 @@ export default function Planner({owner,email,spaceId,spaces,currentUserId,localM
  </section><aside className="capture-rail"><h2>Быстро добавить</h2><div className="capture-card"><div className="waveform" aria-hidden="true">{Array.from({length:19},(_,i)=><i style={{height:12+Math.sin(i*1.5)**2*42}} key={i}/>)}</div><p>Расскажи о делах</p><button className="button primary full" onClick={()=>setVoice(true)}><Mic size={20}/> Записать голосом</button></div><form className="quick-form" onSubmit={quickAdd}><input value={quick} onChange={e=>setQuick(e.target.value)} placeholder="Добавить дело" aria-label="Новое дело" maxLength={300}/><button className="icon-button" aria-label="Добавить" disabled={!quick.trim()}><Plus size={23}/></button></form><div className="telegram-note"><Link size={22}/><div><strong>Из Telegram</strong><p>{telegram.linked?'Привязан к планеру':integrations.telegram?'Готов к привязке':'Ожидает подключения'}</p><button className="text-action" onClick={()=>setSettings(true)}>Настроить <ArrowUpRight size={14}/></button></div></div>{starred.length>0&&<div className="rail-priorities"><h3>Главное на день</h3>{starred.map(t=><button key={t.id} onClick={()=>{setFocusId(t.id);setView('focus');}}><Star size={14}/>{t.title}</button>)}</div>}</aside></div>}
  {view==='week'&&<section className="week-view"><div className="view-heading"><h1>Неделя</h1><span>{formatDay(days[0],{month:'short'})} — {formatDay(days[6],{month:'short'})}</span><button className="button primary heading-action" onClick={()=>setVoice(true)}><Mic size={18}/> Записать дело</button></div><div className="week-caption">Дела · по времени</div>{days.map(date=>{const list=alive.filter(t=>t.date===date).sort(compareTasks);return <section className={'week-day '+(dropHint==='date:'+date?'drop-active':'')} key={date} data-drop={'date:'+date}><button className={'week-date '+(date===today?'current':'')} onClick={()=>{chooseDate(date);setView('today');}}><span>{formatDay(date,{weekday:'short',day:undefined,month:undefined}).toUpperCase()}</span><strong>{Number(date.slice(8))}</strong></button><div className="week-cards">{list.length?list.map(t=>renderCard(t,true)):<button className="empty-day" onClick={()=>newTask(date)}><Plus size={18}/> Добавить дело</button>}</div></section>;})}<div className={'undated-strip '+(dropHint==='date:'?'drop-active':'')} data-drop="date:"><h2>Без даты</h2><div className="week-cards">{alive.filter(t=>!t.date).sort(compareTasks).map(t=>renderCard(t,true))}<button className="empty-day" onClick={()=>newTask(null)}><Plus size={18}/> Добавить</button></div></div><DropDone count={done.filter(t=>t.date&&days.includes(t.date)).length}/>{showDone&&<div className="week-cards completed-stack">{done.filter(t=>t.date&&days.includes(t.date)).map(t=>renderCard(t,true))}</div>}</section>}
  {view==='month'&&<MonthView date={selectedDate} today={today} tasks={active} onDay={day=>{changeView('today');chooseDate(day);}}/>}
+ </div>
+ <div className="calendar-outgoing" ref={outgoingCalendar} aria-hidden="true" inert/>
  </div>}
  {view==='projects'&&<section className="project-view"><div className="project-mobile-list">{projects.map(p=><button key={p.id} onClick={()=>setProjectId(p.id)} className={projectId===p.id?'active':''}><i style={{background:p.color}}/>{p.name}</button>)}<button className="icon-button" aria-label="Создать проект" onClick={()=>setProjectForm({id:crypto.randomUUID(),name:'',color:COLORS[0],deletedAt:null})}><Plus size={18}/></button></div><div className="view-heading"><h1>{selectedProject?.name||'Проекты'}</h1>{selectedProject&&<button className="text-action" onClick={()=>setProjectForm({...selectedProject})}>Изменить</button>}<button className="button primary heading-action" onClick={()=>newTask(null)}><Plus size={18}/> Добавить задачу</button></div><div className="project-toolbar"><div className="view-toggle"><button className={!board?'active':''} onClick={()=>setBoard(false)}>Список</button><button className={board?'active':''} onClick={()=>setBoard(true)}>Доска</button></div><button className="text-action" onClick={()=>setVoice(true)}><Mic size={17}/> Записать дело</button></div>{board?<div className="kanban" style={{'--columns':active.some(t=>t.projectId===projectId&&t.status==='waiting')?4:3} as React.CSSProperties}>{(['todo','doing',...(active.some(t=>t.projectId===projectId&&t.status==='waiting')?['waiting']:[]),'done'] as Status[]).map(status=>{const list=active.filter(t=>t.projectId===projectId&&t.status===status).sort(compareTasks);return <section key={status} data-drop={'status:'+status} className={'kanban-column '+(dropHint==='status:'+status?'drop-active':'')}><h2>{STATUS[status]} <span>· {list.length}</span></h2><div className="task-stack">{list.map(t=>renderCard(t,true))}</div><button className="text-action add-in-column" onClick={()=>setEditor({task:makeTask('',{projectId,status,date:null}),version:0})}><Plus size={18}/> Добавить</button></section>;})}</div>:<div className="project-list">{active.filter(t=>t.projectId===projectId).sort(compareTasks).map(t=>renderCard(t))}{!active.some(t=>t.projectId===projectId)&&<Empty title="У проекта пока нет дел" text="Добавь первый шаг — дальше будем двигаться по порядку." date={null}/>}</div>}</section>}
  {(view==='inbox'||view==='done'||view==='trash'||view==='search')&&<section className="list-view"><div className="view-heading"><h1>{view==='inbox'?'Входящие':view==='done'?'Выполнено':view==='trash'?'Корзина':'Найти дело'}</h1>{view==='inbox'&&<button className="button primary heading-action" onClick={()=>newTask(null)}><Plus size={18}/> Добавить</button>}</div>{view==='search'&&<div className="search-field"><Search size={21}/><input ref={searchInput} autoFocus placeholder="Например, ноутбук или макет…" value={search} onChange={e=>{setSearch(e.target.value);setSearchIds(null);}}/><button className="icon-button" aria-label="Очистить поиск" onClick={()=>{setSearch('');setSearchIds(null);}}><X size={18}/></button></div>}{view==='inbox'&&<p className="view-description">Здесь дела, которым ещё нужно выбрать проект.</p>}{view==='trash'&&<p className="view-description">Удалённые дела можно восстановить вместе с подробностями.</p>}<div className="task-stack">{(view==='inbox'?inbox:view==='done'?done:view==='trash'?tasks.filter(t=>t.deletedAt):searchResults).sort(compareTasks).map(t=>view==='trash'?<div className="trash-row" key={t.id}><div><strong>{t.title}</strong><p>{projects.find(p=>p.id===t.projectId)?.name||'Входящие'}</p></div><button className="button secondary" onClick={()=>move(t,{deletedAt:null,projectId:projects.some(p=>p.id===t.projectId)?t.projectId:null},'Дело восстановлено')}><RotateCcw size={16}/> Вернуть</button></div>:renderCard(t))}{(view==='inbox'?inbox:view==='done'?done:view==='trash'?tasks.filter(t=>t.deletedAt):searchResults).length===0&&<div className="quiet-empty"><Check size={28}/><h2>{view==='search'?'Здесь появятся найденные дела':view==='inbox'?'Всё разложено по местам':view==='trash'?'Корзина пуста':'Здесь будут завершённые дела'}</h2>{view==='search'&&<p>Ищем по названию, подробностям и проекту.</p>}</div>}</div></section>}
