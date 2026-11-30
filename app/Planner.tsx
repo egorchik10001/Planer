@@ -1,5 +1,6 @@
 'use client';
 import { useCallback,useEffect,useMemo,useRef,useState } from 'react';
+import { flushSync } from 'react-dom';
 import { CalendarDays,Layers,Inbox,Settings,Check,ChevronLeft,ChevronRight,Mic,Plus,CloudCheck,CloudOff,RefreshCw,Search,X,Star,Trash2,RotateCcw,ArrowRight,ArrowUpRight,Link,Focus,Download,LogOut,Clock,Square,Volume2,LoaderCircle,FolderPlus } from 'lucide-react';
 import { addDays,dateKey,weekDays,compareTasks,formatTaskCount,makeTask,formatDay,demoTasks,conflicts,quietNow,STATUS,COLORS,type Task,type Project,type Entity,type Status } from '../lib/planner';
 import { taskSchema } from '../lib/validation';
@@ -16,7 +17,26 @@ import VoiceCapture from './VoiceCapture';
 import {installBackGesture} from '../lib/back-gesture';
 type View='today'|'week'|'month'|'projects'|'inbox'|'trash'|'done'|'search'|'focus';
 type Toast={text:string;action?:()=>void;label?:string;sticky?:boolean};
-function Modal({children,onClose,title}:{children:React.ReactNode;onClose:()=>void;title:string}){const ref=useRef<HTMLDialogElement>(null);useEffect(()=>{ref.current?.showModal();return()=>ref.current?.close();},[]);useEffect(()=>installBackGesture(window,onClose),[onClose]);return <dialog className="small-dialog" ref={ref} onCancel={e=>{e.preventDefault();onClose();}}><div className="editor-head">{title==='Настройки'?<button className="dialog-back" onClick={onClose}><ChevronLeft size={20}/> В планер</button>:null}<h2>{title}</h2><button className="icon-button" onClick={onClose} aria-label="Закрыть"><X size={22}/></button></div><div className="modal-body">{children}</div></dialog>;}
+function Modal({children,onClose,title}:{children:React.ReactNode;onClose:()=>void;title:string}){
+ const ref=useRef<HTMLDialogElement>(null);
+ const heading=useRef<HTMLHeadingElement>(null);
+ const isSettings=title==='Настройки';
+ useEffect(()=>{
+  const dialog=ref.current;
+  dialog?.showModal();
+  if(isSettings)heading.current?.focus({preventScroll:true});
+  return()=>dialog?.close();
+ },[isSettings]);
+ useEffect(()=>installBackGesture(window,onClose),[onClose]);
+ return <dialog className={isSettings?'small-dialog planner-settings-dialog':'small-dialog'} aria-label={title} ref={ref} onCancel={e=>{e.preventDefault();onClose();}}>
+  <div className="editor-head">
+   {isSettings&&<button className="dialog-back" onClick={onClose}><ChevronLeft size={20}/> В планер</button>}
+   <h2 ref={heading} tabIndex={isSettings?-1:undefined}>{title}</h2>
+   <button className="icon-button" onClick={onClose} aria-label="Закрыть"><X size={22}/></button>
+  </div>
+  <div className="modal-body">{children}</div>
+ </dialog>;
+}
 export default function Planner({owner,email,spaceId,spaces,currentUserId,localMode=false,onConnect,onVoiceSettings}:{owner:string;email:string;spaceId:string|null;spaces:{id:string;name:string;role:string}[];currentUserId:string;localMode?:boolean;onConnect?:()=>void;onVoiceSettings?:()=>void}){
  const planner=usePlanner(owner,spaceId,currentUserId,localMode),{tasks,projects,prefs,mutate,entities}=planner;
  // History entries belong to this window, so Back can reopen the same day or project.
@@ -55,7 +75,14 @@ export default function Planner({owner,email,spaceId,spaces,currentUserId,localM
   window.history.replaceState({...window.history.state,plannerPosition},'');
  },[localMode,view,selectedDate,projectId,board,search,focusId,searchIds]);
  useEffect(()=>{if(!userNavigated.current&&entities.some(e=>e.kind==='settings'))setSelectedDate(dateKey(new Date(),prefs.timezone));},[prefs.timezone,today,entities.some(e=>e.kind==='settings')]);
- function chooseDate(date:string){userNavigated.current=true;setSelectedDate(date);}
+ const calendarPage=useRef<HTMLDivElement>(null);
+ const dateSlide=useRef<{animation:Animation;page:HTMLDivElement;pendingDate?:string}|null>(null);
+ function chooseDate(date:string){
+  dateSlide.current?.animation.cancel();
+  dateSlide.current=null;
+  userNavigated.current=true;
+  setSelectedDate(date);
+ }
  const taskById=(id:string)=>tasks.find(t=>t.id===id);
  const savePatch=(t:Task,patch:Partial<Task>,source='manual')=>{mutate('task',t.id,patch as any,source);};
  function openTask(t:Task){const entity=entities.find(e=>e.id===t.id);setEditor({task:structuredClone(t),version:entity?.version||0});}
@@ -74,8 +101,36 @@ export default function Planner({owner,email,spaceId,spaces,currentUserId,localM
  function changeView(v:View){if(v==='today')chooseDate(today);setView(v);setSearch('');setSearchIds(null);setShowDone(false);}
  const calendarView=view==='today'||view==='week'||view==='month';
  const swipe=useRef<{id:number;x:number;y:number;at:number}|null>(null);
- function step(direction:number){
-  chooseDate(view==='month'?monthOffset(selectedDate,direction):addDays(selectedDate,direction*(view==='week'?7:1)));
+ function step(direction:-1|1, slide=false){
+  const page=calendarPage.current;
+  const current=dateSlide.current?.page===page?dateSlide.current:null;
+  const from=current?.pendingDate??selectedDate;
+  const date=view==='month'?monthOffset(from,direction):addDays(from,direction*(view==='week'?7:1));
+  if(!slide||!page||window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+   chooseDate(date);
+   return;
+  }
+
+  const style=getComputedStyle(page);
+  const start={transform:style.transform,opacity:style.opacity};
+  dateSlide.current?.animation.cancel();
+  const distance=direction*14;
+  const easing=getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim();
+  const exit=page.animate([start,{transform:`translateX(${-distance}px)`,opacity:.58}],{duration:75,easing,fill:'forwards'});
+  const pending={animation:exit,page,pendingDate:date};
+  dateSlide.current=pending;
+  exit.onfinish=()=>{
+   if(dateSlide.current!==pending)return;
+   if(calendarPage.current!==page){
+    exit.cancel();
+    dateSlide.current=null;
+    return;
+   }
+   flushSync(()=>chooseDate(date));
+   const enter=page.animate([{transform:`translateX(${distance}px)`,opacity:.58},{transform:'translateX(0)',opacity:1}],{duration:145,easing});
+   dateSlide.current={animation:enter,page};
+   enter.onfinish=()=>{if(dateSlide.current?.animation===enter)dateSlide.current=null;};
+  };
  }
  function startSwipe(e:React.TouchEvent){
   swipe.current=null;
@@ -90,7 +145,7 @@ export default function Planner({owner,email,spaceId,spaces,currentUserId,localM
   const touch=Array.from(e.changedTouches).find(t=>t.identifier===start.id);
   if(!touch)return;
   const dx=touch.clientX-start.x,dy=touch.clientY-start.y;
-  if(Math.abs(dx)>=55&&Math.abs(dx)>1.6*Math.abs(dy))step(dx<0?1:-1);
+  if(Math.abs(dx)>=55&&Math.abs(dx)>1.6*Math.abs(dy))step(dx<0?1:-1,true);
  }
  const searchResults=useMemo(()=>{if(searchIds)return active.filter(t=>searchIds.includes(t.id));const words=search.toLowerCase().replace(/ё/g,'е').split(/\s+/).filter(Boolean).map(w=>w.length>5?w.slice(0,-2):w);return words.length?active.filter(t=>{const hay=(t.title+' '+t.notes+' '+projects.find(p=>p.id===t.projectId)?.name).toLowerCase().replace(/ё/g,'е');return words.every(w=>hay.includes(w));}):[];},[active,search,searchIds,projects]);
  function applyAssistant(data:any):string[]{const result=data.result;if(result.kind==='create'){
@@ -123,6 +178,7 @@ export default function Planner({owner,email,spaceId,spaces,currentUserId,localM
  {planner.conflictList.map(c=><div className="conflict-note" role="alert" key={c.opId}><p><strong>Это дело изменили на другом устройстве.</strong> Выберите, какой вариант оставить: {taskById(c.id)?.title||'Запись'}.</p><button className="button secondary" onClick={()=>planner.resolve(c.opId,false)}>Оставить с сервера</button><button className="button primary" onClick={()=>planner.resolve(c.opId,true)}>Оставить мои правки</button></div>)}
  {planner.rejected.map(r=><div className="conflict-note" role="alert" key={r.opId}><p><strong>Не удалось сохранить: {taskById(r.id)?.title||'дело'}.</strong> {r.error}</p><button className="button secondary" onClick={()=>{const t=taskById(r.id);if(t)openTask(t);}}>Исправить</button><button className="text-action" onClick={()=>planner.retry(r.opId)}>Повторить</button><button className="text-action" onClick={()=>planner.discard(r.opId)}>Отменить правку</button></div>)}
  {!planner.ready?<div className="loading-state"><LoaderCircle className="spin"/> Загружаю твой план…</div>:<>
+ {calendarView&&<div ref={calendarPage} key={view}>
  {view==='today'&&<div className="day-layout"><div className="date-block"><span>{formatDay(selectedDate,{weekday:'short',day:undefined,month:undefined}).toUpperCase()}</span><strong>{Number(selectedDate.slice(8))}</strong><b>{new Intl.DateTimeFormat('ru-RU',{month:'long',timeZone:'UTC'}).format(new Date(selectedDate+'T12:00:00Z')).toUpperCase()}</b><span className="mobile-date">{selectedDate.slice(8)}.{selectedDate.slice(5,7)}</span></div><section className="day-tasks"><div className="view-heading"><h1>{selectedDate===today?'Сегодня':formatDay(selectedDate)}</h1><span>{formatTaskCount(dayTasks.length)}</span><small>По времени</small>{starred.length>0&&<button className="text-action focus-link" onClick={()=>{setFocusId(starred[0].id);setView('focus');}}><Focus size={16}/> Главное · {starred.length}</button>}</div>
  {overdue.length>0&&selectedDate===today&&<details className="overdue-group"><summary>Раньше запланировано · {overdue.length}</summary>{overdue.map(t=><div className="overdue-row" key={t.id}><button onClick={()=>openTask(t)}>{t.title}</button><span>{formatDay(t.date!,{month:'short'})}</span><button className="text-action" onClick={()=>move(t,{date:today},'Дело перенесено на сегодня')}>На сегодня</button></div>)}</details>}
  {(overlap.length>0||minutes>prefs.dayMinutes)&&<div className="workload-note"><Clock size={17}/><span>{overlap.length>0?`Есть пересечения: ${overlap[0][0].title} и ${overlap[0][1].title}`:`На день запланировано ${Math.round(minutes/60*10)/10} ч — больше заданной нагрузки.`}</span></div>}
@@ -130,6 +186,7 @@ export default function Planner({owner,email,spaceId,spaces,currentUserId,localM
  </section><aside className="capture-rail"><h2>Быстро добавить</h2><div className="capture-card"><div className="waveform" aria-hidden="true">{Array.from({length:19},(_,i)=><i style={{height:12+Math.sin(i*1.5)**2*42}} key={i}/>)}</div><p>Расскажи о делах</p><button className="button primary full" onClick={()=>setVoice(true)}><Mic size={20}/> Записать голосом</button></div><form className="quick-form" onSubmit={quickAdd}><input value={quick} onChange={e=>setQuick(e.target.value)} placeholder="Добавить дело" aria-label="Новое дело" maxLength={300}/><button className="icon-button" aria-label="Добавить" disabled={!quick.trim()}><Plus size={23}/></button></form><div className="telegram-note"><Link size={22}/><div><strong>Из Telegram</strong><p>{telegram.linked?'Привязан к планеру':integrations.telegram?'Готов к привязке':'Ожидает подключения'}</p><button className="text-action" onClick={()=>setSettings(true)}>Настроить <ArrowUpRight size={14}/></button></div></div>{starred.length>0&&<div className="rail-priorities"><h3>Главное на день</h3>{starred.map(t=><button key={t.id} onClick={()=>{setFocusId(t.id);setView('focus');}}><Star size={14}/>{t.title}</button>)}</div>}</aside></div>}
  {view==='week'&&<section className="week-view"><div className="view-heading"><h1>Неделя</h1><span>{formatDay(days[0],{month:'short'})} — {formatDay(days[6],{month:'short'})}</span><button className="button primary heading-action" onClick={()=>setVoice(true)}><Mic size={18}/> Записать дело</button></div><div className="week-caption">Дела · по времени</div>{days.map(date=>{const list=alive.filter(t=>t.date===date).sort(compareTasks);return <section className={'week-day '+(dropHint==='date:'+date?'drop-active':'')} key={date} data-drop={'date:'+date}><button className={'week-date '+(date===today?'current':'')} onClick={()=>{chooseDate(date);setView('today');}}><span>{formatDay(date,{weekday:'short',day:undefined,month:undefined}).toUpperCase()}</span><strong>{Number(date.slice(8))}</strong></button><div className="week-cards">{list.length?list.map(t=>renderCard(t,true)):<button className="empty-day" onClick={()=>newTask(date)}><Plus size={18}/> Добавить дело</button>}</div></section>;})}<div className={'undated-strip '+(dropHint==='date:'?'drop-active':'')} data-drop="date:"><h2>Без даты</h2><div className="week-cards">{alive.filter(t=>!t.date).sort(compareTasks).map(t=>renderCard(t,true))}<button className="empty-day" onClick={()=>newTask(null)}><Plus size={18}/> Добавить</button></div></div><DropDone count={done.filter(t=>t.date&&days.includes(t.date)).length}/>{showDone&&<div className="week-cards completed-stack">{done.filter(t=>t.date&&days.includes(t.date)).map(t=>renderCard(t,true))}</div>}</section>}
  {view==='month'&&<MonthView date={selectedDate} today={today} tasks={active} onDay={day=>{changeView('today');chooseDate(day);}}/>}
+ </div>}
  {view==='projects'&&<section className="project-view"><div className="project-mobile-list">{projects.map(p=><button key={p.id} onClick={()=>setProjectId(p.id)} className={projectId===p.id?'active':''}><i style={{background:p.color}}/>{p.name}</button>)}<button className="icon-button" aria-label="Создать проект" onClick={()=>setProjectForm({id:crypto.randomUUID(),name:'',color:COLORS[0],deletedAt:null})}><Plus size={18}/></button></div><div className="view-heading"><h1>{selectedProject?.name||'Проекты'}</h1>{selectedProject&&<button className="text-action" onClick={()=>setProjectForm({...selectedProject})}>Изменить</button>}<button className="button primary heading-action" onClick={()=>newTask(null)}><Plus size={18}/> Добавить задачу</button></div><div className="project-toolbar"><div className="view-toggle"><button className={!board?'active':''} onClick={()=>setBoard(false)}>Список</button><button className={board?'active':''} onClick={()=>setBoard(true)}>Доска</button></div><button className="text-action" onClick={()=>setVoice(true)}><Mic size={17}/> Записать дело</button></div>{board?<div className="kanban" style={{'--columns':active.some(t=>t.projectId===projectId&&t.status==='waiting')?4:3} as React.CSSProperties}>{(['todo','doing',...(active.some(t=>t.projectId===projectId&&t.status==='waiting')?['waiting']:[]),'done'] as Status[]).map(status=>{const list=active.filter(t=>t.projectId===projectId&&t.status===status).sort(compareTasks);return <section key={status} data-drop={'status:'+status} className={'kanban-column '+(dropHint==='status:'+status?'drop-active':'')}><h2>{STATUS[status]} <span>· {list.length}</span></h2><div className="task-stack">{list.map(t=>renderCard(t,true))}</div><button className="text-action add-in-column" onClick={()=>setEditor({task:makeTask('',{projectId,status,date:null}),version:0})}><Plus size={18}/> Добавить</button></section>;})}</div>:<div className="project-list">{active.filter(t=>t.projectId===projectId).sort(compareTasks).map(t=>renderCard(t))}{!active.some(t=>t.projectId===projectId)&&<Empty title="У проекта пока нет дел" text="Добавь первый шаг — дальше будем двигаться по порядку." date={null}/>}</div>}</section>}
  {(view==='inbox'||view==='done'||view==='trash'||view==='search')&&<section className="list-view"><div className="view-heading"><h1>{view==='inbox'?'Входящие':view==='done'?'Выполнено':view==='trash'?'Корзина':'Найти дело'}</h1>{view==='inbox'&&<button className="button primary heading-action" onClick={()=>newTask(null)}><Plus size={18}/> Добавить</button>}</div>{view==='search'&&<div className="search-field"><Search size={21}/><input ref={searchInput} autoFocus placeholder="Например, ноутбук или макет…" value={search} onChange={e=>{setSearch(e.target.value);setSearchIds(null);}}/><button className="icon-button" aria-label="Очистить поиск" onClick={()=>{setSearch('');setSearchIds(null);}}><X size={18}/></button></div>}{view==='inbox'&&<p className="view-description">Здесь дела, которым ещё нужно выбрать проект.</p>}{view==='trash'&&<p className="view-description">Удалённые дела можно восстановить вместе с подробностями.</p>}<div className="task-stack">{(view==='inbox'?inbox:view==='done'?done:view==='trash'?tasks.filter(t=>t.deletedAt):searchResults).sort(compareTasks).map(t=>view==='trash'?<div className="trash-row" key={t.id}><div><strong>{t.title}</strong><p>{projects.find(p=>p.id===t.projectId)?.name||'Входящие'}</p></div><button className="button secondary" onClick={()=>move(t,{deletedAt:null,projectId:projects.some(p=>p.id===t.projectId)?t.projectId:null},'Дело восстановлено')}><RotateCcw size={16}/> Вернуть</button></div>:renderCard(t))}{(view==='inbox'?inbox:view==='done'?done:view==='trash'?tasks.filter(t=>t.deletedAt):searchResults).length===0&&<div className="quiet-empty"><Check size={28}/><h2>{view==='search'?'Здесь появятся найденные дела':view==='inbox'?'Всё разложено по местам':view==='trash'?'Корзина пуста':'Здесь будут завершённые дела'}</h2>{view==='search'&&<p>Ищем по названию, подробностям и проекту.</p>}</div>}</div></section>}
  {view==='focus'&&<section className="focus-view"><button className="text-action" onClick={()=>setView('today')}><ChevronLeft size={18}/> К полному плану</button><p className="view-description">Главное на {formatDay(selectedDate,{month:'short'})}</p>{(()=>{const task=taskById(focusId||'');if(!task||task.status==='done')return <div className="quiet-empty"><Check size={32}/><h1>Можно выдохнуть</h1><p>Это дело завершено.</p><button className="button primary" onClick={()=>setView('today')}>К плану</button></div>;return <div className="focus-task" style={{background:projects.find(p=>p.id===task.projectId)?.color||'#dedfd5'}}><Star size={24}/><h1>{task.title}</h1><p>{task.notes}</p>{task.subtasks.map(s=><label className="check-label" key={s.id}><input type="checkbox" checked={s.done} onChange={e=>savePatch(task,{subtasks:task.subtasks.map(x=>x.id===s.id?{...x,done:e.target.checked}:x)})}/>{s.title}</label>)}<div className="button-row"><button className="button primary" onClick={()=>complete(task)}><Check size={19}/> Готово</button><button className="button secondary" onClick={()=>openTask(task)}>Подробности</button></div></div>;})()}</section>}
