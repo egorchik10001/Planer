@@ -46,7 +46,7 @@ jobs:
           # AltStore reads the requested App Group from the executable before replacing its signature.
           for bundle in "$widget" "$app"; do
             codesign --force --sign - --generate-entitlement-der --entitlements ios/Shared/WidgetGroup.entitlements "$bundle"
-            codesign --display --entitlements - "$bundle" > ios/generated/embedded-entitlements.plist
+            codesign --display --xml --entitlements - "$bundle" > ios/generated/embedded-entitlements.plist
             test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' ios/generated/embedded-entitlements.plist)" = group.app.planner.personal.ios
           done
           codesign --verify --deep --strict "$app"

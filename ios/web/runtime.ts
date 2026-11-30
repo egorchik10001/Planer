@@ -22,6 +22,11 @@ export async function installLocalRequests() {
   await refreshWidget(state);
   const fileKeys=new Set(await native<string[]>('listAttachments'));
   let writes:Promise<unknown>=Promise.resolve();
+  document.addEventListener('visibilitychange',()=>{
+    if (!document.hidden) {
+      writes=writes.then(()=>refreshWidget(state)).catch(()=>{});
+    }
+  });
   const originalFetch=window.fetch.bind(window);
   window.fetch=async(input,init)=>{
     const url=new URL(input instanceof Request?input.url:String(input),location.href);
