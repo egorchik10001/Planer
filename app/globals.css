@@ -76,7 +76,8 @@ dialog{color:var(--ink);font-family:var(--font)}dialog::backdrop{background:#242
   .planner-settings-dialog {
     touch-action: pan-y pinch-zoom;
   }
-  .task-form .form-grid {
+  .task-form .form-grid,
+  .settings-content .form-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
