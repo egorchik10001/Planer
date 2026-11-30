@@ -114,3 +114,9 @@ dialog{color:var(--ink);font-family:var(--font)}dialog::backdrop{background:#242
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
+
+@media (hover: hover) and (pointer: fine) {
+  .empty-mark:hover {
+    background: #21241f08;
+  }
+}
