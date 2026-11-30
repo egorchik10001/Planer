@@ -96,3 +96,21 @@ dialog{color:var(--ink);font-family:var(--font)}dialog::backdrop{background:#242
 .planner-settings-dialog .editor-head h2:focus {
   outline: none;
 }
+
+.quiet-hours-field {
+  display: block;
+  min-width: 0;
+  padding-inline: 12px;
+  border: 1px solid #939b87;
+  border-radius: 7px;
+}
+.settings-content .quiet-hours-field > input[type=time] {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  outline: none;
+}
+.quiet-hours-field:has(input:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
